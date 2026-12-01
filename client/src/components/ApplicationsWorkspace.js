@@ -1201,7 +1201,7 @@ export default function ApplicationsWorkspace({
                 <dd className="font-semibold text-zinc-700">{bulkSendModal.waitingDueToLimit}</dd>
               </div>
             </dl>
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -1212,6 +1212,38 @@ export default function ApplicationsWorkspace({
               >
                 Cancel
               </button>
+              {bulkSendModal.approvedCount === 0 &&
+              bulkSendModal.validRecipients > 0 &&
+              bulkSendPayload?.applicationIds?.length ? (
+                <button
+                  type="button"
+                  disabled={bulkSending}
+                  onClick={async () => {
+                    setBulkSending(true);
+                    try {
+                      await applicationApi.approveOnlyBatch(bulkSendPayload.applicationIds);
+                      const res = await applicationApi.bulkSend(bulkSendPayload);
+                      setBulkSendModal(null);
+                      setBulkSendPayload(null);
+                      setCheckedIds([]);
+                      await fetchApplications();
+                      toast.success(
+                        `Approved & queued ${res.queued} email(s)${
+                          res.waitingForLimit ? ` · ${res.waitingForLimit} waiting for daily limit` : ""
+                        }.`,
+                      );
+                    } catch (err) {
+                      toast.error(errorMessage(err));
+                    } finally {
+                      setBulkSending(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:bg-zinc-300"
+                >
+                  {bulkSending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                  Approve &amp; Start Queue ({bulkSendModal.validRecipients})
+                </button>
+              ) : null}
               <button
                 type="button"
                 disabled={bulkSending || bulkSendModal.canSendNow === 0}

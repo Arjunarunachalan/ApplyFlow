@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 
 const ToastContext = createContext({
@@ -150,11 +150,14 @@ export function ToastProvider({ children }) {
 
 export const useToast = () => {
   const ctx = useContext(ToastContext);
-  return {
-    success: (msg) => ctx.notify(msg, "success"),
-    error: (msg) => ctx.notify(msg, "error"),
-    info: (msg) => ctx.notify(msg, "info"),
-  };
+  return useMemo(
+    () => ({
+      success: (msg) => ctx.notify(msg, "success"),
+      error: (msg) => ctx.notify(msg, "error"),
+      info: (msg) => ctx.notify(msg, "info"),
+    }),
+    [ctx],
+  );
 };
 
 export const useConfirm = () => {

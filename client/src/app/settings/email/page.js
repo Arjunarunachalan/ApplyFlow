@@ -40,7 +40,8 @@ export default function EmailSettingsPage() {
       })
       .catch((err) => toast.error(errorMessage(err)))
       .finally(() => setLoading(false));
-  }, [toast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleToggleAutoSend = async (checked) => {
     if (checked) {
@@ -182,6 +183,22 @@ export default function EmailSettingsPage() {
                 onChange={(e) => setForm((p) => ({ ...p, dailyEmailLimit: e.target.value }))}
                 className={inputClass}
               />
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {[50, 100, 250, 500, 1000, 2000].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, dailyEmailLimit: preset }))}
+                    className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                      Number(form.dailyEmailLimit) === preset
+                        ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                        : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
             </label>
 
             <label className="flex flex-col gap-1.5">
