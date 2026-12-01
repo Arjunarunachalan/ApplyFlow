@@ -11,6 +11,7 @@ import Resume from "../models/Resume.js";
 import { sendApplicationEmail } from "../services/mailSender.js";
 import { syncReplies } from "../services/replySync.js";
 import { sendDailyDigest } from "../services/dailyDigest.js";
+import { emailQueue } from "./emailQueue.js";
 import { ensureResumeOnDisk, getResumeBuffer } from "../utils/resumeFile.js";
 
 // The worker writes status back to MongoDB, so it needs its own connection.
@@ -107,6 +108,17 @@ const worker = new Worker(
 worker.on("failed", async (job, err) => {
   console.error(`[Job ${job?.id}] Failed:`, err.message);
 
+  const isProviderLimit =
+    /daily user sending limit|5\.4\.5|rate limit|too many|421|450/i.test(err?.message || "");
+  if (isProviderLimit) {
+    try {
+      await emailQueue.pause();
+      console.warn("[emailWorker] Provider sending limit detected — queue paused.");
+    } catch (pauseErr) {
+      console.error("[emailWorker] Could not pause queue:", pauseErr.message);
+    }
+  }
+
   const attempts = job?.opts?.attempts || 1;
   if (!job || job.attemptsMade < attempts) return;
 
@@ -115,12 +127,19 @@ worker.on("failed", async (job, err) => {
   try {
     if (applicationId) {
       await Application.findByIdAndUpdate(applicationId, {
-        $set: { status: "failed", deliveryStatus: "FAILED", errorLog: err.message },
+        $set: {
+          status: isProviderLimit ? "approved" : "failed",
+          deliveryStatus: isProviderLimit ? "NOT_SENT" : "FAILED",
+          errorLog: err.message,
+        },
       });
     }
     if (jobId) {
       await Job.findByIdAndUpdate(jobId, {
-        $set: { status: "failed", lifecycleStatus: "SEND_FAILED" },
+        $set: {
+          status: isProviderLimit ? "approved" : "failed",
+          lifecycleStatus: isProviderLimit ? "APPROVED" : "SEND_FAILED",
+        },
       });
     }
   } catch (updateError) {

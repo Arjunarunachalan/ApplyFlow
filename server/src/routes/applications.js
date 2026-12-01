@@ -6,13 +6,18 @@ import {
   approveOnlyBatch,
   autoApply,
   autoApplyBatch,
+  bulkSend,
+  bulkSendPreview,
+  cancelEmailQueue,
   exportApplicationsCsv,
   exportApplicationsPdf,
   generateBatch,
   generateDraft,
   generateFollowUp,
   listApplications,
+  pauseEmailQueue,
   processQueue,
+  resumeEmailQueue,
   sendNow,
   updateApplication,
   updateApplicationStatus,
@@ -24,6 +29,11 @@ router.get("/", listApplications);
 router.get("/export-csv", exportApplicationsCsv);
 router.get("/export-pdf", exportApplicationsPdf);
 router.post("/process-queue", processQueue);
+router.post("/queue/pause", pauseEmailQueue);
+router.post("/queue/resume", resumeEmailQueue);
+router.post("/queue/cancel", cancelEmailQueue);
+router.post("/bulk-send-preview", bulkSendPreview);
+router.post("/bulk-send", bulkSend);
 router.post("/auto-apply-batch", autoApplyBatch);
 router.post("/auto-apply/:jobId", autoApply);
 router.post("/generate-batch", generateBatch);

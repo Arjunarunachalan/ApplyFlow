@@ -1,12 +1,12 @@
 /**
  * ApplyFlow PWA Service Worker
- * Version: applyflow-v1
+ * Version: applyflow-v2
  *
  * Provides intelligent offline caching, fast navigation, and ensures
  * API calls and dynamic database state are NEVER served from stale caches.
  */
 
-const CACHE_NAME = 'applyflow-v1';
+const CACHE_NAME = 'applyflow-v2';
 
 // Core app shell assets to precache on install
 const PRECACHE_ASSETS = [

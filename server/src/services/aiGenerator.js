@@ -25,6 +25,7 @@ import {
   pickRelevantProject,
 } from "./jobMatcher.js";
 import { ensureResumeText } from "./resumeParser.js";
+import { classifyVacancyIntent, findNegativeVacancyWording } from "./vacancyIntent.js";
 
 const DEFAULT_TIMEOUT_MS = 20000;
 const MIN_BODY_WORDS = 40;
@@ -240,8 +241,12 @@ const buildPrompt = ({
   resumeText = "",
   tone = "direct",
   customNote = "",
+  intentMeta = null,
 }) => {
   const text = clean(resumeText) || clean(resume?.extractedText);
+  const resolvedIntent = intentMeta || classifyVacancyIntent({ job, profile, resumeText: text });
+  const isProactive = resolvedIntent.applicationIntent === "PROACTIVE_JOB_APPLICATION";
+  const effectiveRole = resolvedIntent.selectedApplicationRole || "Full Stack Developer";
   const links = [profile.portfolioUrl, profile.githubUrl, profile.linkedinUrl]
     .map(clean)
     .filter(Boolean);
@@ -282,11 +287,13 @@ const buildPrompt = ({
     "Source of Truth: Pass resume.extractedText and profile.projects (plus profile.fullName, profile.email, profile.phone, profile.portfolioUrl, profile.githubUrl, profile.linkedinUrl) as the ONLY allowed facts about the candidate. Anything not explicitly listed is unknown and must not be written.",
     "Return strict JSON only, with no markdown and no commentary outside the JSON.",
     "",
-    "Job posting:",
+    isProactive
+      ? "Application mode: PROACTIVE_JOB_APPLICATION (the company has not advertised a specific developer opening; write a proactive application expressing interest in suitable current or upcoming opportunities)."
+      : "Application mode: TARGETED_VACANCY_APPLICATION (the company advertised a specific role; tailor the email to that posting).",
     `Company: ${clean(job.companyName) || "the company"}`,
-    `Role: ${clean(job.jobRole) || "the role"}`,
+    `Target Application Role: ${effectiveRole}`,
     `Location: ${clean(job.location) || "not specified"}`,
-    `Description: ${truncate(job.jobDescription, 2000) || "not provided"}`,
+    `Company / Posting Context: ${truncate(job.jobDescription, 2000) || "not provided"}`,
     "",
     "Candidate facts (the ONLY permitted facts about the candidate):",
     facts,
@@ -310,12 +317,16 @@ const buildPrompt = ({
     `5. No over-hyped buzzwords: Strictly ban phrases like ${BANNED_PROMPT_LIST}. Write like a real, grounded engineer—clear, concise, and factual (120–160 words).`,
     "6. The body must be 120-160 words of plain text, with no placeholders, brackets or bullet lists.",
     '7. Never open with "I am writing to express my interest" or "I hope this email finds you well". Start with a concrete, verifiable fact.',
-    "8. Reference one or two concrete details from the posting and connect them only to the listed skills.",
+    isProactive
+      ? `8. Proactive rule: Do NOT pretend an advertised vacancy exists, and NEVER mention "no opening", "no developer vacancy", "no vacancies", or the absence of jobs. Express interest in suitable current or upcoming ${effectiveRole} opportunities.`
+      : "8. Reference one or two concrete details from the posting and connect them only to the listed skills.",
     note
       ? "9. Work in the candidate's custom note naturally; it is the only new information you may add."
       : "",
     "10. Mention that the resume is attached, put the links in the sign-off when present, and sign off with the candidate's name.",
-    "11. The subject must name the company and role, stay under 90 characters, and contain no hype.",
+    isProactive
+      ? `11. The subject must be like "Application for ${effectiveRole} Position — ${clean(job.companyName) || "Company"}", under 90 characters, and NEVER contain negative vacancy wording.`
+      : "11. The subject must name the company and role, stay under 90 characters, and contain no hype.",
     'Reply with JSON shaped exactly like {"subject": "...", "body": "..."}.',
   ]
     .filter((line) => line !== "")
@@ -546,16 +557,19 @@ const buildTemplateEmail = ({
   resumeText = "",
   tone = "direct",
   customNote = "",
+  intentMeta = null,
 }) => {
   const nextTone = normalizeTone(tone);
   const name = clean(profile.fullName) || "Your Name";
   const company = clean(job.companyName) || "your team";
-  const role = clean(job.jobRole) || "this role";
+  const text = clean(resumeText) || clean(resume?.extractedText);
+  const resolvedIntent = intentMeta || classifyVacancyIntent({ job, profile, resumeText: text });
+  const isProactive = resolvedIntent.applicationIntent === "PROACTIVE_JOB_APPLICATION";
+  const role = resolvedIntent.selectedApplicationRole || clean(job.jobRole) || "Full Stack Developer";
   const location = clean(profile.location);
   const resumeName = clean(resume?.fileName);
   const note = naturalNote(customNote);
 
-  const text = clean(resumeText) || clean(resume?.extractedText);
   const skills = groundedSkills(profile.skills, text);
   const { matchedSkills } = computeMatch(job, skills);
   const relevant = (matchedSkills.length ? matchedSkills : skills).slice(0, 3);
@@ -570,7 +584,18 @@ const buildTemplateEmail = ({
   let opener;
   let close;
 
-  if (nextTone === "founder") {
+  if (isProactive) {
+    opener = [
+      `${name} here, reaching out regarding ${role} opportunities at ${company}.`,
+      location ? `I am based in ${location}.` : "",
+      yearsClause,
+      stack ? `My core stack includes ${stack}.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    close =
+      "I would appreciate being considered for any suitable current or upcoming developer opportunities on your team.";
+  } else if (nextTone === "founder") {
     opener = [
       `Short version: I am applying for the ${role} role at ${company}.`,
       location ? `I am based in ${location}.` : "",
@@ -617,16 +642,22 @@ const buildTemplateEmail = ({
   ]
     .filter(Boolean)
     .join(" ");
-  const quoted = quotedHighlights(safeHighlights(job.jobDescription, allowedText, 1));
+  const quoted = isProactive
+    ? []
+    : quotedHighlights(safeHighlights(job.jobDescription, allowedText, 1));
 
   // With no genuine overlap the email says so instead of implying a fit.
-  const fitClause = matchedSkills.length
-    ? `The posting and my resume overlap on ${formatList(
-        matchedSkills.slice(0, 3),
-      )}, which is the part of the role I can speak to directly.`
-    : skills.length
-      ? "The posting and my resume do not overlap on every tool it lists, so I will keep this to what my resume supports."
-      : "";
+  const fitClause = isProactive
+    ? matchedSkills.length
+      ? `My background with ${formatList(matchedSkills.slice(0, 3))} aligns closely with your engineering stack.`
+      : ""
+    : matchedSkills.length
+      ? `The posting and my resume overlap on ${formatList(
+          matchedSkills.slice(0, 3),
+        )}, which is the part of the role I can speak to directly.`
+      : skills.length
+        ? "The posting and my resume do not overlap on every tool it lists, so I will keep this to what my resume supports."
+        : "";
 
   const detail = [
     quoted.length ? `The posting describes ${quoted[0]}.` : "",
@@ -665,11 +696,17 @@ const buildTemplateEmail = ({
     close,
   ].filter(Boolean);
 
-  const subjects = {
-    direct: `${role} at ${company} — ${name}`,
-    enthusiastic: `${name} — ${role} at ${company}`,
-    founder: `${role} at ${company}: ${name}`,
-  };
+  const subjects = isProactive
+    ? {
+        direct: `Application for ${role} Position — ${company}`,
+        enthusiastic: `${role} Application — ${company}`,
+        founder: `${role} Application: ${company}`,
+      }
+    : {
+        direct: `${role} at ${company} — ${name}`,
+        enthusiastic: `${name} — ${role} at ${company}`,
+        founder: `${role} at ${company}: ${name}`,
+      };
 
   return {
     subject: truncate(subjects[nextTone], 90),
@@ -687,6 +724,11 @@ const reviewEmail = (result, sources) => {
 
   const hype = findBannedPhrase(text);
   if (hype) problems.push(`banned hype wording "${hype}"`);
+
+  const negativeWording = findNegativeVacancyWording(text);
+  if (negativeWording) {
+    problems.push(`negative vacancy-status wording "${negativeWording}"`);
+  }
 
   const metrics = unsupportedMetrics(result.body, sources);
   if (metrics.length) problems.push(`numbers that are not in the resume: ${metrics.join(", ")}`);
@@ -707,6 +749,7 @@ export const generateApplicationEmail = async ({
 
   // Parses and saves the PDF text the first time a resume is used.
   const resumeText = await ensureResumeText(resume);
+  const intentMeta = classifyVacancyIntent({ job, profile, resumeText });
   const call = provider === "gemini" ? callGemini : callOllama;
 
   if (provider === "gemini" || provider === "ollama") {
@@ -717,6 +760,7 @@ export const generateApplicationEmail = async ({
       resumeText,
       tone: nextTone,
       customNote: note,
+      intentMeta,
     });
     const sources = [
       resumeText,
@@ -749,7 +793,14 @@ export const generateApplicationEmail = async ({
         }
       }
 
-      if (result) return { ...result, providerUsed: provider };
+      if (result) {
+        return {
+          ...result,
+          providerUsed: provider,
+          applicationIntent: intentMeta.applicationIntent,
+          selectedApplicationRole: intentMeta.selectedApplicationRole,
+        };
+      }
       console.warn(`[aiGenerator] ${provider} returned an unusable email; using the template.`);
     } catch (error) {
       console.warn(`[aiGenerator] ${provider} failed (${error.message}); using the template.`);
@@ -764,8 +815,11 @@ export const generateApplicationEmail = async ({
       resumeText,
       tone: nextTone,
       customNote: note,
+      intentMeta,
     }),
     providerUsed: "template",
+    applicationIntent: intentMeta.applicationIntent,
+    selectedApplicationRole: intentMeta.selectedApplicationRole,
   };
 };
 

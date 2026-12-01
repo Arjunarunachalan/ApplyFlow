@@ -40,17 +40,29 @@ const resolveDailyLimit = async (userId) => {
 export const getQuota = async (userId) => {
   const ownerFilter = userId ? { userId } : {};
   const since = new Date(Date.now() - DAY_MS);
-  const [sentToday, queued, dailyLimit] = await Promise.all([
+  const [sentToday, queued, approved, dailyLimit] = await Promise.all([
     Application.countDocuments({ ...ownerFilter, status: "sent", sentAt: { $gte: since } }),
     Application.countDocuments({ ...ownerFilter, status: "queued" }),
+    Application.countDocuments({ ...ownerFilter, status: "approved" }),
     resolveDailyLimit(userId),
   ]);
+
+  let queuePaused = false;
+  try {
+    queuePaused = await emailQueue.isPaused();
+  } catch {
+    queuePaused = false;
+  }
 
   return {
     sentToday,
     queued,
+    approved,
     dailyLimit,
     remaining: Math.max(0, dailyLimit - sentToday - queued),
+    queuePaused,
+    providerNotice:
+      "Gmail does not expose remaining daily quota via API. Standard limits are ~500/day (personal) or ~2,000/day (Workspace).",
   };
 };
 
@@ -79,13 +91,14 @@ export const resolveResume = async (resumeId, userId) => {
 // Generates copy for one vacancy and reuses any editable draft so repeated
 // generations do not stack applications on the same job.
 export const createDraftForJob = async ({ userId, job, profile, resume, tone, customNote }) => {
-  const { subject, body, providerUsed } = await generateApplicationEmail({
-    job,
-    profile,
-    resume,
-    tone,
-    customNote,
-  });
+  const { subject, body, providerUsed, applicationIntent, selectedApplicationRole } =
+    await generateApplicationEmail({
+      job,
+      profile,
+      resume,
+      tone,
+      customNote,
+    });
 
   const ownerId = userId || job.userId;
   let application = await Application.findOne({
@@ -107,6 +120,8 @@ export const createDraftForJob = async ({ userId, job, profile, resume, tone, cu
       deliveryStatus: "NOT_SENT",
       errorLog: "",
       providerUsed,
+      applicationIntent,
+      selectedApplicationRole,
     });
   } else {
     application = new Application({
@@ -119,6 +134,8 @@ export const createDraftForJob = async ({ userId, job, profile, resume, tone, cu
       status: "draft",
       deliveryStatus: "NOT_SENT",
       providerUsed,
+      applicationIntent,
+      selectedApplicationRole,
     });
   }
 
@@ -127,6 +144,8 @@ export const createDraftForJob = async ({ userId, job, profile, resume, tone, cu
   job.status = "draft_ready";
   job.lifecycleStatus = "EMAIL_DRAFT_READY";
   job.resumeIdUsed = resume._id;
+  if (applicationIntent) job.applicationIntent = applicationIntent;
+  if (selectedApplicationRole) job.selectedApplicationRole = selectedApplicationRole;
   await job.save();
 
   return { application, existed };
@@ -247,11 +266,18 @@ export const generateDraft = async (req, res) => {
 export const generateBatch = async (req, res) => {
   try {
     const userId = req.user._id;
-    const { jobIds, allNew = false, resumeId, tone, customNote } = req.body || {};
+    const {
+      jobIds,
+      allNew = false,
+      allEligible = false,
+      resumeId,
+      tone,
+      customNote,
+    } = req.body || {};
     const ids = Array.isArray(jobIds) ? jobIds.map(String).filter(Boolean) : [];
 
-    if (!ids.length && !allNew) {
-      return res.status(400).json({ error: "Provide jobIds or set allNew to true" });
+    if (!ids.length && !allNew && !allEligible) {
+      return res.status(400).json({ error: "Provide jobIds or set allNew / allEligible to true" });
     }
     if (ids.some((id) => !isObjectId(id))) {
       return res.status(400).json({ error: "Every jobId must be a valid id" });
@@ -264,7 +290,13 @@ export const generateBatch = async (req, res) => {
 
     const jobs = ids.length
       ? await Job.find({ userId, _id: { $in: ids } })
-      : await Job.find({ userId, applicationType: "email", status: "new" }).sort({ createdAt: -1 });
+      : await Job.find({
+          userId,
+          applicationType: "email",
+          hrEmail: { $ne: "" },
+          status: allEligible ? { $in: ["new", "failed"] } : "new",
+          lifecycleStatus: { $nin: ["SENT", "QUEUED", "SENDING", "ARCHIVED"] },
+        }).sort({ priorityScore: -1, createdAt: -1 });
 
     const byId = new Map(jobs.map((job) => [String(job._id), job]));
     const order = ids.length ? ids : jobs.map((job) => String(job._id));
@@ -335,7 +367,13 @@ export const generateBatch = async (req, res) => {
       }
     }
 
-    return res.json({ generated, skipped, failed, results });
+    return res.json({
+      generated,
+      skipped,
+      failed,
+      totalEligible: order.length,
+      results,
+    });
   } catch (error) {
     const cast = castError(error);
     if (cast) return res.status(400).json(cast);
@@ -609,19 +647,40 @@ export const approveOnly = async (req, res) => {
 export const approveOnlyBatch = async (req, res) => {
   try {
     const userId = req.user._id;
-    const { applicationIds } = req.body || {};
-    if (!Array.isArray(applicationIds) || !applicationIds.length) {
-      return res.status(400).json({ error: "applicationIds must be a non-empty array" });
-    }
-    if (applicationIds.some((id) => !isObjectId(id))) {
-      return res.status(400).json({ error: "Every applicationId must be a valid id" });
+    const { applicationIds, allEligible = false } = req.body || {};
+
+    let targetApps = [];
+    if (allEligible) {
+      targetApps = await Application.find({
+        userId,
+        status: { $in: ["draft", "failed"] },
+      }).populate("jobId");
+    } else {
+      if (!Array.isArray(applicationIds) || !applicationIds.length) {
+        return res
+          .status(400)
+          .json({ error: "Provide applicationIds or set allEligible to true" });
+      }
+      if (applicationIds.some((id) => !isObjectId(id))) {
+        return res.status(400).json({ error: "Every applicationId must be a valid id" });
+      }
+      targetApps = await Application.find({
+        _id: { $in: applicationIds },
+        userId,
+      }).populate("jobId");
     }
 
     let approved = 0;
     let skipped = 0;
-    for (const id of applicationIds) {
-      const app = await Application.findOne({ _id: id, userId }).populate("jobId");
-      if (!app || !EDITABLE_STATUSES.includes(app.status)) {
+    for (const app of targetApps) {
+      const recipient = String(app?.recipientEmail || app?.jobId?.hrEmail || "").trim();
+      const hasValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(recipient);
+      if (
+        !app ||
+        !["draft", "failed"].includes(app.status) ||
+        !hasValidEmail ||
+        !app.resumeId
+      ) {
         skipped += 1;
         continue;
       }
@@ -638,6 +697,170 @@ export const approveOnlyBatch = async (req, res) => {
     }
 
     return res.json({ approved, skipped });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+};
+
+const evaluateBulkSendCandidates = async ({ userId, applicationIds, allApproved }) => {
+  let candidates = [];
+  if (allApproved) {
+    candidates = await Application.find({ userId, status: "approved" })
+      .populate("jobId")
+      .populate("resumeId")
+      .sort({ approvedAt: 1, createdAt: 1 });
+  } else {
+    const ids = Array.isArray(applicationIds) ? applicationIds.filter(isObjectId) : [];
+    candidates = await Application.find({ _id: { $in: ids }, userId })
+      .populate("jobId")
+      .populate("resumeId");
+  }
+
+  const quota = await getQuota(userId);
+  let validRecipients = 0;
+  let approvedCount = 0;
+  let withResumeCount = 0;
+  let excludedCount = 0;
+  const eligible = [];
+
+  for (const app of candidates) {
+    const recipient = String(app.recipientEmail || app.jobId?.hrEmail || "").trim();
+    const hasValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(recipient);
+    const isApproved = app.status === "approved";
+    const hasResume = Boolean(app.resumeId);
+
+    if (hasValidEmail) validRecipients += 1;
+    if (isApproved) approvedCount += 1;
+    if (hasResume) withResumeCount += 1;
+
+    if (hasValidEmail && isApproved && hasResume) {
+      eligible.push(app);
+    } else {
+      excludedCount += 1;
+    }
+  }
+
+  const canSendNow = Math.min(eligible.length, quota.remaining);
+  const waitingDueToLimit = Math.max(0, eligible.length - canSendNow);
+
+  return {
+    totalSelected: candidates.length,
+    validRecipients,
+    approvedCount,
+    withResumeCount,
+    excludedCount,
+    canSendNow,
+    waitingDueToLimit,
+    quota,
+    eligible,
+  };
+};
+
+// POST /api/applications/bulk-send-preview
+export const bulkSendPreview = async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const { applicationIds = [], allApproved = false } = req.body || {};
+    const summary = await evaluateBulkSendCandidates({ userId, applicationIds, allApproved });
+    const { eligible: _ignore, ...counts } = summary;
+    return res.json(counts);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+};
+
+// POST /api/applications/bulk-send — single-confirmation bulk enqueue up to daily remaining limit
+export const bulkSend = async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const { applicationIds = [], allApproved = false } = req.body || {};
+    const summary = await evaluateBulkSendCandidates({ userId, applicationIds, allApproved });
+
+    let queued = 0;
+    let failed = 0;
+    const results = [];
+
+    const toQueue = summary.eligible.slice(0, summary.canSendNow);
+    for (const app of toQueue) {
+      try {
+        const outcome = await queueApplication(app);
+        if (outcome.error) {
+          failed += 1;
+          results.push({ applicationId: String(app._id), status: "failed", error: outcome.error });
+        } else {
+          queued += 1;
+          results.push({
+            applicationId: String(app._id),
+            status: "queued",
+            queueJobId: outcome.queueJobId,
+          });
+        }
+      } catch (err) {
+        failed += 1;
+        results.push({ applicationId: String(app._id), status: "failed", error: err.message });
+      }
+    }
+
+    const updatedQuota = await getQuota(userId);
+    return res.json({
+      queued,
+      waitingForLimit: summary.waitingDueToLimit,
+      failed,
+      excluded: summary.excludedCount,
+      quota: updatedQuota,
+      results,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+};
+
+// POST /api/applications/queue/pause
+export const pauseEmailQueue = async (_req, res) => {
+  try {
+    await emailQueue.pause();
+    return res.json({ paused: true });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+};
+
+// POST /api/applications/queue/resume
+export const resumeEmailQueue = async (_req, res) => {
+  try {
+    await emailQueue.resume();
+    return res.json({ paused: false });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+};
+
+// POST /api/applications/queue/cancel — drains pending queue jobs and restores drafts to approved
+export const cancelEmailQueue = async (req, res) => {
+  try {
+    const userId = req.user._id;
+    try {
+      await emailQueue.drain(true);
+    } catch {
+      // Queue may already be empty or Redis unavailable in serverless preview
+    }
+
+    const queuedApps = await Application.find({ userId, status: "queued" });
+    const jobIds = queuedApps.map((a) => a.jobId).filter(Boolean);
+
+    await Application.updateMany(
+      { userId, status: "queued" },
+      { $set: { status: "approved", deliveryStatus: "NOT_SENT" } },
+    );
+
+    if (jobIds.length) {
+      await Job.updateMany(
+        { _id: { $in: jobIds }, userId, status: "queued" },
+        { $set: { status: "approved", lifecycleStatus: "APPROVED" } },
+      );
+    }
+
+    return res.json({ cancelled: queuedApps.length });
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }

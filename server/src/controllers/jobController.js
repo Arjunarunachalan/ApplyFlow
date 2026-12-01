@@ -13,6 +13,7 @@ import Job, {
 } from "../models/Job.js";
 import Profile from "../models/Profile.js";
 import { computeMatch } from "../services/jobMatcher.js";
+import { APPLICATION_INTENTS, classifyVacancyIntent } from "../services/vacancyIntent.js";
 import { ensureResumeOnDisk, getResumeBuffer } from "../utils/resumeFile.js";
 import {
   createDraftForJob,
@@ -50,6 +51,7 @@ const FIELD_ALIASES = {
   workArrangement: ["workarrangement", "workmode", "remote"],
   sourcePlatform: ["source", "sourceplatform", "platform"],
   jobPostedAt: ["postingdate", "posteddate", "jobpostedat", "dateposted"],
+  csvJobStatus: ["jobstatus", "vacancystatus", "availability", "openingstatus"],
 };
 
 const extractValidEmail = (raw) => {
@@ -274,7 +276,8 @@ export const importJobsFromCsv = async (req, res) => {
       const headerMap = buildHeaderMap(row);
 
       const companyName = pick(row, headerMap, "companyName");
-      const jobRole = pick(row, headerMap, "jobRole");
+      const rawJobRole = pick(row, headerMap, "jobRole");
+      const csvJobStatus = pick(row, headerMap, "csvJobStatus");
       let applyUrl = pick(row, headerMap, "applyUrl");
       let hrEmail = extractValidEmail(pick(row, headerMap, "hrEmail"));
 
@@ -284,6 +287,13 @@ export const importJobsFromCsv = async (req, res) => {
       if (/^mailto:/i.test(applyUrl)) {
         applyUrl = "";
       }
+
+      const jobDescription = pick(row, headerMap, "jobDescription");
+      const intentMeta = classifyVacancyIntent({
+        job: { jobRole: rawJobRole, csvJobStatus, jobDescription },
+        profile: profile || {},
+      });
+      const jobRole = rawJobRole || (hrEmail ? intentMeta.selectedApplicationRole : "");
 
       if (!companyName || !jobRole) {
         summary.invalidRows += 1;
@@ -317,7 +327,6 @@ export const importJobsFromCsv = async (req, res) => {
       }
       seen.add(key);
 
-      const jobDescription = pick(row, headerMap, "jobDescription");
       const location = pick(row, headerMap, "location");
       const rawSkills = pick(row, headerMap, "requiredSkills");
       const requiredSkills = rawSkills
@@ -369,6 +378,10 @@ export const importJobsFromCsv = async (req, res) => {
         importType: "csv",
         sourcePlatform: pick(row, headerMap, "sourcePlatform") || "csv",
         applicationType,
+        csvJobStatus,
+        vacancyAvailability: intentMeta.vacancyAvailability,
+        applicationIntent: intentMeta.applicationIntent,
+        selectedApplicationRole: intentMeta.selectedApplicationRole,
         contactStatus,
         lifecycleStatus,
         status: "new",
@@ -428,6 +441,8 @@ export const getJobs = async (req, res) => {
       sourcePlatform,
       importType,
       resumeId,
+      applicationIntent,
+      emailStatus,
       search,
       sort = "newest",
       page: rawPage,
@@ -451,6 +466,28 @@ export const getJobs = async (req, res) => {
         return res.status(400).json({ error: "type must be email, portal or unknown" });
       }
       conditions.push({ applicationType: type });
+    }
+
+    if (applicationIntent && applicationIntent !== "all") {
+      if (APPLICATION_INTENTS.includes(applicationIntent)) {
+        conditions.push({ applicationIntent });
+      }
+    }
+
+    if (emailStatus && emailStatus !== "all") {
+      if (emailStatus === "draft_generated") {
+        conditions.push({
+          lifecycleStatus: { $in: ["EMAIL_DRAFT_READY", "AWAITING_APPROVAL", "APPROVED", "QUEUED", "SENDING"] },
+        });
+      } else if (emailStatus === "sent") {
+        conditions.push({ lifecycleStatus: "SENT" });
+      } else if (emailStatus === "not_sent") {
+        conditions.push({ lifecycleStatus: { $nin: ["SENT", "ARCHIVED"] } });
+      } else if (emailStatus === "failed") {
+        conditions.push({
+          lifecycleStatus: { $in: ["SEND_FAILED", "EMAIL_GENERATION_FAILED"] },
+        });
+      }
     }
 
     // Contact availability filter

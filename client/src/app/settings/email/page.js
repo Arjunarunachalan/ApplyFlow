@@ -172,12 +172,12 @@ export default function EmailSettingsPage() {
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-zinc-700">
-                Daily Sending Limit (default 20)
+                Daily Sending Limit (max 2000; Gmail ~500 personal / ~2,000 Workspace)
               </span>
               <input
                 type="number"
                 min={1}
-                max={200}
+                max={2000}
                 value={form.dailyEmailLimit}
                 onChange={(e) => setForm((p) => ({ ...p, dailyEmailLimit: e.target.value }))}
                 className={inputClass}
@@ -186,12 +186,12 @@ export default function EmailSettingsPage() {
 
             <label className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-zinc-700">
-                Max Emails Per Batch (default 10)
+                Max Emails Per Batch (up to 500)
               </span>
               <input
                 type="number"
                 min={1}
-                max={50}
+                max={500}
                 value={form.batchEmailLimit}
                 onChange={(e) => setForm((p) => ({ ...p, batchEmailLimit: e.target.value }))}
                 className={inputClass}

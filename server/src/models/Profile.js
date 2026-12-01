@@ -28,7 +28,7 @@ const profileSchema = new mongoose.Schema(
     linkedinUrl: { type: String, trim: true, default: "" },
     // Conservative application-level sending controls (auto-send explicitly off by default)
     dailyEmailLimit: { type: Number, min: 1, default: 20 },
-    batchEmailLimit: { type: Number, min: 1, max: 50, default: 10 },
+    batchEmailLimit: { type: Number, min: 1, max: 500, default: 10 },
     sendDelaySeconds: { type: Number, min: 15, default: 60 },
     maxRetries: { type: Number, min: 0, max: 5, default: 2 },
     autoSendEnabled: { type: Boolean, default: false },

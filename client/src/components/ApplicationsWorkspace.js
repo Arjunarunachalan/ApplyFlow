@@ -116,6 +116,10 @@ export default function ApplicationsWorkspace({
     notes: "",
   });
   const [schedulingInterview, setSchedulingInterview] = useState(false);
+  const [bulkSendModal, setBulkSendModal] = useState(null);
+  const [bulkSendPayload, setBulkSendPayload] = useState(null);
+  const [bulkSending, setBulkSending] = useState(false);
+  const [queueBusy, setQueueBusy] = useState(false);
 
   useEffect(() => {
     fetchResumes();
@@ -300,6 +304,107 @@ export default function ApplicationsWorkspace({
     }
   };
 
+  const approveSelectedOnly = async () => {
+    if (!visibleCheckedIds.length) return;
+    setApprovingBatch(true);
+    setActionError(null);
+    try {
+      const result = await applicationApi.approveOnlyBatch(visibleCheckedIds);
+      await fetchApplications();
+      setCheckedIds([]);
+      toast.success(
+        `Approved ${result.approved} draft(s)${result.skipped ? ` · ${result.skipped} skipped` : ""}.`,
+      );
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setApprovingBatch(false);
+    }
+  };
+
+  const approveAllEligibleDrafts = async () => {
+    setApprovingBatch(true);
+    setActionError(null);
+    try {
+      const result = await applicationApi.approveOnlyBatch({ allEligible: true });
+      await fetchApplications();
+      setCheckedIds([]);
+      toast.success(
+        `Approved ${result.approved} eligible draft(s)${result.skipped ? ` · ${result.skipped} skipped` : ""}.`,
+      );
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setApprovingBatch(false);
+    }
+  };
+
+  const openBulkSendPreview = async (payload) => {
+    setBulkSending(true);
+    try {
+      const preview = await applicationApi.bulkSendPreview(payload);
+      setBulkSendPayload(payload);
+      setBulkSendModal(preview);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBulkSending(false);
+    }
+  };
+
+  const confirmBulkSend = async () => {
+    if (!bulkSendPayload) return;
+    setBulkSending(true);
+    try {
+      const res = await applicationApi.bulkSend(bulkSendPayload);
+      setBulkSendModal(null);
+      setBulkSendPayload(null);
+      setCheckedIds([]);
+      await fetchApplications();
+      toast.success(
+        `Queued ${res.queued} email(s) for background sending${
+          res.waitingForLimit ? ` · ${res.waitingForLimit} waiting for daily limit` : ""
+        }${res.failed ? ` · ${res.failed} failed` : ""}.`,
+      );
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBulkSending(false);
+    }
+  };
+
+  const handleQueueControl = async (action) => {
+    if (action === "cancel") {
+      const ok = await confirm({
+        title: "Cancel Remaining Queued Emails?",
+        message:
+          "Pending jobs in the sending queue will be removed and restored to Approved status so nothing is lost.",
+        confirmLabel: "Cancel Queue",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
+
+    setQueueBusy(true);
+    try {
+      if (action === "pause") {
+        await applicationApi.pauseQueue();
+        toast.info("Sending queue paused.");
+      } else if (action === "resume") {
+        await applicationApi.resumeQueue();
+        toast.success("Sending queue resumed.");
+      } else if (action === "cancel") {
+        const res = await applicationApi.cancelQueue();
+        toast.info(`Cancelled ${res.cancelled || 0} queued email(s); restored to Approved.`);
+      }
+      await fetchApplications();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setQueueBusy(false);
+    }
+  };
+
   const approveSelected = async () => {
     if (!visibleCheckedIds.length) return;
     const ok = await confirm({
@@ -472,7 +577,12 @@ export default function ApplicationsWorkspace({
             <p className="mt-1 text-xs text-zinc-500">
               {sentToday} of {dailyLimit} accepted in last 24h · {remaining} remaining
               {quota?.queued ? ` · ${quota.queued} queued` : ""}
+              {quota?.approved ? ` · ${quota.approved} approved` : ""}
+              {quota?.queuePaused ? " · Queue PAUSED" : ""}
             </p>
+            {quota?.providerNotice ? (
+              <p className="mt-0.5 text-[11px] text-zinc-400">{quota.providerNotice}</p>
+            ) : null}
           </div>
           <span className="text-sm font-semibold text-zinc-900">{percent}%</span>
         </div>
@@ -512,38 +622,89 @@ export default function ApplicationsWorkspace({
           <div className="text-xs text-zinc-500">{applications.length} record(s)</div>
         )}
 
-        <div className="flex flex-wrap items-center gap-3">
-          {(effectiveFilter === "queued" || effectiveFilter === "queue_view") &&
-          applications.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {(effectiveFilter === "draft" || effectiveFilter === "all") &&
+          applications.some((a) => ["draft", "failed"].includes(a.status)) ? (
             <button
               type="button"
-              onClick={handleProcessQueue}
-              disabled={processingQueue}
-              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+              onClick={approveAllEligibleDrafts}
+              disabled={approvingBatch}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-60"
             >
-              {processingQueue ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4" />
-              )}
-              Send All Queued Now ({applications.length})
+              <CheckCheck className="h-3.5 w-3.5" />
+              Approve All Eligible
             </button>
           ) : null}
 
           {visibleCheckedIds.length > 0 ? (
+            <>
+              <button
+                type="button"
+                onClick={approveSelectedOnly}
+                disabled={approvingBatch}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-60"
+              >
+                <CheckCheck className="h-3.5 w-3.5" />
+                Approve Selected ({visibleCheckedIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => openBulkSendPreview({ applicationIds: visibleCheckedIds })}
+                disabled={bulkSending}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+              >
+                <Send className="h-3.5 w-3.5" />
+                Send Selected Emails ({visibleCheckedIds.length})
+              </button>
+            </>
+          ) : null}
+
+          {(effectiveFilter === "queue_view" || effectiveFilter === "queued" || effectiveFilter === "all") &&
+          applications.some((a) => a.status === "approved") ? (
             <button
               type="button"
-              onClick={approveSelected}
-              disabled={approvingBatch || remaining === 0}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:bg-zinc-300"
+              onClick={() => openBulkSendPreview({ allApproved: true })}
+              disabled={bulkSending}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
             >
-              {approvingBatch ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4" />
-              )}
-              Approve &amp; Queue ({visibleCheckedIds.length})
+              <Send className="h-3.5 w-3.5" />
+              Send All Approved Emails
             </button>
+          ) : null}
+
+          {(effectiveFilter === "queued" || effectiveFilter === "queue_view") &&
+          applications.length > 0 ? (
+            <>
+              <button
+                type="button"
+                onClick={handleProcessQueue}
+                disabled={processingQueue}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60"
+              >
+                {processingQueue ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                Dispatch Now ({applications.length})
+              </button>
+              <button
+                type="button"
+                disabled={queueBusy}
+                onClick={() => handleQueueControl(quota?.queuePaused ? "resume" : "pause")}
+                className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-60"
+              >
+                {quota?.queuePaused ? "Resume Queue" : "Pause Queue"}
+              </button>
+              <button
+                type="button"
+                disabled={queueBusy}
+                onClick={() => handleQueueControl("cancel")}
+                className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+              >
+                Cancel Remaining
+              </button>
+            </>
           ) : null}
         </div>
       </div>
@@ -995,6 +1156,70 @@ export default function ApplicationsWorkspace({
                 className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:bg-zinc-300"
               >
                 {schedulingInterview ? "Saving…" : "Save Interview"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {bulkSendModal ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/40 p-4 backdrop-blur-[1px]">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl">
+            <h3 className="text-base font-semibold text-zinc-900">
+              Confirm Bulk Email Queue
+            </h3>
+            <p className="mt-1 text-xs text-zinc-500">
+              One confirmation will enqueue all eligible approved emails into the controlled background sending queue.
+            </p>
+            <dl className="mt-4 space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-xs">
+              <div className="flex justify-between">
+                <dt className="text-zinc-600">Total selected emails</dt>
+                <dd className="font-semibold text-zinc-900">{bulkSendModal.totalSelected}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-zinc-600">Valid recipients</dt>
+                <dd className="font-semibold text-zinc-900">{bulkSendModal.validRecipients}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-zinc-600">Approved drafts</dt>
+                <dd className="font-semibold text-zinc-900">{bulkSendModal.approvedCount}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-zinc-600">With resume attachments</dt>
+                <dd className="font-semibold text-zinc-900">{bulkSendModal.withResumeCount}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-zinc-600">Excluded (unapproved / invalid / no resume)</dt>
+                <dd className="font-semibold text-amber-700">{bulkSendModal.excludedCount}</dd>
+              </div>
+              <div className="flex justify-between border-t border-zinc-200 pt-2">
+                <dt className="font-medium text-zinc-800">Can be queued &amp; sent now</dt>
+                <dd className="font-semibold text-emerald-700">{bulkSendModal.canSendNow}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-zinc-600">Waiting due to daily limit</dt>
+                <dd className="font-semibold text-zinc-700">{bulkSendModal.waitingDueToLimit}</dd>
+              </div>
+            </dl>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkSendModal(null);
+                  setBulkSendPayload(null);
+                }}
+                className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={bulkSending || bulkSendModal.canSendNow === 0}
+                onClick={confirmBulkSend}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:bg-zinc-300"
+              >
+                {bulkSending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                Start Sending Queue ({bulkSendModal.canSendNow})
               </button>
             </div>
           </div>

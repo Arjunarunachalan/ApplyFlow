@@ -31,6 +31,8 @@ export const getSettings = async (req, res) => {
         sendDelaySeconds: profile.sendDelaySeconds ?? DEFAULT_PROFILE.sendDelaySeconds,
         maxRetries: profile.maxRetries ?? DEFAULT_PROFILE.maxRetries,
         autoSendEnabled: Boolean(profile.autoSendEnabled),
+        providerNotice:
+          "Gmail does not expose exact remaining daily allowance via API. Standard limits are ~500/day for personal @gmail.com and ~2,000/day for Google Workspace.",
       },
       ai: {
         provider: String(process.env.AI_PROVIDER || "template").toLowerCase(),
@@ -87,16 +89,16 @@ export const updateEmailSettings = async (req, res) => {
 
     if (body.dailyEmailLimit !== undefined) {
       const val = Math.floor(Number(body.dailyEmailLimit));
-      if (!Number.isFinite(val) || val < 1 || val > 200) {
-        return res.status(400).json({ error: "dailyEmailLimit must be between 1 and 200." });
+      if (!Number.isFinite(val) || val < 1 || val > 2000) {
+        return res.status(400).json({ error: "dailyEmailLimit must be between 1 and 2000." });
       }
       profile.dailyEmailLimit = val;
     }
 
     if (body.batchEmailLimit !== undefined) {
       const val = Math.floor(Number(body.batchEmailLimit));
-      if (!Number.isFinite(val) || val < 1 || val > 50) {
-        return res.status(400).json({ error: "batchEmailLimit must be between 1 and 50." });
+      if (!Number.isFinite(val) || val < 1 || val > 500) {
+        return res.status(400).json({ error: "batchEmailLimit must be between 1 and 500." });
       }
       profile.batchEmailLimit = val;
     }

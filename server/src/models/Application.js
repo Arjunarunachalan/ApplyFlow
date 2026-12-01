@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { APPLICATION_INTENTS } from "../services/vacancyIntent.js";
 
 export const APPLICATION_STATUSES = [
   "draft",
@@ -44,6 +45,12 @@ const applicationSchema = new mongoose.Schema(
     },
     approvedAt: { type: Date },
     providerUsed: { type: String, trim: true, default: "template" },
+    applicationIntent: {
+      type: String,
+      enum: APPLICATION_INTENTS,
+      default: "TARGETED_VACANCY_APPLICATION",
+    },
+    selectedApplicationRole: { type: String, trim: true, default: "" },
     // A follow-up is a second email about a job that was already applied to,
     // so it must not be treated as a duplicate application.
     isFollowUp: { type: Boolean, default: false },

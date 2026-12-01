@@ -56,6 +56,7 @@ export const getAnalytics = async (req, res) => {
       recentSends,
       dueFollowUps,
       pendingSummary,
+      intentCounts,
     ] = await Promise.all([
       Job.countDocuments({ userId }),
       Job.countDocuments({ userId, applicationType: "email" }),
@@ -105,6 +106,19 @@ export const getAnalytics = async (req, res) => {
           },
         }),
       ]),
+      Promise.all([
+        Job.countDocuments({ userId, applicationIntent: "TARGETED_VACANCY_APPLICATION" }),
+        Job.countDocuments({ userId, applicationIntent: "PROACTIVE_JOB_APPLICATION" }),
+        Application.countDocuments({ userId, status: "draft" }),
+        Application.countDocuments({ userId, status: "approved" }),
+        Application.countDocuments({ userId, status: "sent" }),
+        Application.countDocuments({ userId, status: "failed" }),
+        Job.countDocuments({
+          userId,
+          applicationType: { $ne: "email" },
+          lifecycleStatus: { $nin: ["SENT", "ARCHIVED"] },
+        }),
+      ]),
     ]);
 
     const counts = new Map(statusGroups.map((group) => [group._id, group.count]));
@@ -145,6 +159,16 @@ export const getAnalytics = async (req, res) => {
       failedApplications,
     ] = pendingSummary;
 
+    const [
+      advertisedVacancyApplications,
+      proactiveApplications,
+      draftsGenerated,
+      approvedEmails,
+      sentApplications,
+      failedApplicationDocs,
+      pendingContactDiscovery,
+    ] = intentCounts;
+
     return res.json({
       totalJobs,
       emailJobs,
@@ -155,6 +179,16 @@ export const getAnalytics = async (req, res) => {
       responseRate,
       interviews: funnel.interview,
       dueFollowUp: dueFollowUps[0]?.count || 0,
+      breakdown: {
+        advertisedVacancyApplications,
+        proactiveApplications,
+        draftsGenerated,
+        awaitingApproval: draftsGenerated,
+        approvedEmails,
+        sentApplications,
+        failedApplications: failedApplicationDocs,
+        pendingContactDiscovery,
+      },
       summary: {
         pendingVacancies,
         emailAvailable,

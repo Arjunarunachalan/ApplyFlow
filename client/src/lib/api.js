@@ -119,10 +119,20 @@ export const applicationApi = {
   generateBatch: (payload) => unwrap(api.post("/applications/generate-batch", payload)),
   generateFollowUp: (id) => unwrap(api.post(`/applications/${id}/generate-followup`)),
   approveOnly: (id) => unwrap(api.post(`/applications/${id}/approve`)),
-  approveOnlyBatch: (applicationIds) =>
-    unwrap(api.post("/applications/approve-only-batch", { applicationIds })),
+  approveOnlyBatch: (payload) =>
+    unwrap(
+      api.post(
+        "/applications/approve-only-batch",
+        Array.isArray(payload) ? { applicationIds: payload } : payload,
+      ),
+    ),
   approveBatch: (applicationIds) =>
     unwrap(api.post("/applications/approve-batch", { applicationIds })),
+  bulkSendPreview: (payload) => unwrap(api.post("/applications/bulk-send-preview", payload)),
+  bulkSend: (payload) => unwrap(api.post("/applications/bulk-send", payload)),
+  pauseQueue: () => unwrap(api.post("/applications/queue/pause")),
+  resumeQueue: () => unwrap(api.post("/applications/queue/resume")),
+  cancelQueue: () => unwrap(api.post("/applications/queue/cancel")),
   setStatus: (id, status) =>
     unwrap(api.patch(`/applications/${id}/status`, { status })),
   update: (id, patch) => unwrap(api.patch(`/applications/${id}`, patch)),

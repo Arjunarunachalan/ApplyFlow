@@ -95,6 +95,8 @@ const DEFAULT_QUERY = {
   sourcePlatform: "",
   importType: "all",
   resumeId: "all",
+  applicationIntent: "all",
+  emailStatus: "all",
   sort: "newest",
   page: 1,
   limit: 25,
@@ -131,6 +133,7 @@ function VacancyWorkspaceInner({
   const updateJobDetails = useJobStore((s) => s.updateJobDetails);
   const generateDraft = useJobStore((s) => s.generateDraft);
   const generateDrafts = useJobStore((s) => s.generateDrafts);
+  const generateAllEligibleDrafts = useJobStore((s) => s.generateAllEligibleDrafts);
   const generatingJobId = useJobStore((s) => s.generatingJobId);
   const bulkDrafting = useJobStore((s) => s.bulkDrafting);
   const bulkDeleting = useJobStore((s) => s.bulkDeleting);
@@ -247,9 +250,27 @@ function VacancyWorkspaceInner({
     const res = await generateDrafts(selectedEmailEligibleIds, "direct");
     if (res) {
       toast.success(
-        `Generated ${res.generated} draft(s)${res.skipped ? `, ${res.skipped} skipped` : ""}.`,
+        `Generated ${res.generated} draft(s) · ${res.skipped} skipped · ${res.failed || 0} failed.`,
       );
       setSelectedIds([]);
+      fetchJobs({ ...query, scope });
+    }
+  };
+
+  const handleGenerateAllEligible = async () => {
+    const ok = await confirm({
+      title: "Generate All Eligible Email Drafts?",
+      message:
+        "This will generate personalized resume-grounded drafts for all eligible companies with a valid HR email (both advertised openings and proactive outreach).",
+      confirmLabel: "Generate All Eligible",
+    });
+    if (!ok) return;
+
+    const res = await generateAllEligibleDrafts("direct");
+    if (res) {
+      toast.success(
+        `Generated ${res.generated} draft(s) · ${res.skipped} skipped · ${res.failed || 0} failed.`,
+      );
       fetchJobs({ ...query, scope });
     }
   };
@@ -343,6 +364,19 @@ function VacancyWorkspaceInner({
           <p className="mt-1 text-sm text-zinc-500">{description}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleGenerateAllEligible}
+            disabled={bulkDrafting}
+            className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 shadow-sm hover:bg-indigo-100 disabled:opacity-60"
+          >
+            {bulkDrafting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Sparkles className="h-4 w-4" />
+            )}
+            Generate All Eligible Drafts
+          </button>
           <Link
             href="/quick-apply"
             className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700"
@@ -574,6 +608,26 @@ function VacancyWorkspaceInner({
                 </option>
               ))}
             </select>
+            <select
+              value={query.applicationIntent}
+              onChange={(e) => updateQuery({ applicationIntent: e.target.value })}
+              className={selectClass}
+            >
+              <option value="all">Intent: All Types</option>
+              <option value="TARGETED_VACANCY_APPLICATION">Advertised Vacancy</option>
+              <option value="PROACTIVE_JOB_APPLICATION">Proactive (No Opening)</option>
+            </select>
+            <select
+              value={query.emailStatus}
+              onChange={(e) => updateQuery({ emailStatus: e.target.value })}
+              className={selectClass}
+            >
+              <option value="all">Email State: All</option>
+              <option value="draft_generated">Draft Generated</option>
+              <option value="sent">Sent</option>
+              <option value="not_sent">Not Sent</option>
+              <option value="failed">Failed</option>
+            </select>
           </div>
         ) : null}
       </section>
@@ -702,10 +756,22 @@ function VacancyWorkspaceInner({
                     </td>
                     <td className="px-4 py-3">
                       <p className="font-medium text-zinc-900">{job.companyName}</p>
-                      <p className="text-xs text-zinc-600">{job.jobRole}</p>
-                      {job.location ? (
-                        <p className="mt-0.5 text-[11px] text-zinc-400">{job.location}</p>
-                      ) : null}
+                      <p className="text-xs text-zinc-600">
+                        {job.applicationIntent === "PROACTIVE_JOB_APPLICATION" &&
+                        job.selectedApplicationRole
+                          ? job.selectedApplicationRole
+                          : job.jobRole}
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        {job.applicationIntent === "PROACTIVE_JOB_APPLICATION" ? (
+                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                            Proactive Application
+                          </span>
+                        ) : null}
+                        {job.location ? (
+                          <span className="text-[11px] text-zinc-400">{job.location}</span>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-col items-start gap-1">

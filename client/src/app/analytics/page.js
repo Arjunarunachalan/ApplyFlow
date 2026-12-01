@@ -53,7 +53,14 @@ export default function AnalyticsPage() {
   };
 
   useEffect(() => {
-    load();
+    analyticsApi
+      .get()
+      .then((res) => {
+        setData(res);
+        setError(null);
+      })
+      .catch((err) => setError(errorMessage(err)))
+      .finally(() => setLoading(false));
   }, []);
 
   const handleSendDigest = async () => {
@@ -168,6 +175,39 @@ export default function AnalyticsPage() {
               hint="sent, past the follow-up date, no outcome yet"
             />
           </section>
+
+          {data.breakdown ? (
+            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
+                <p className="text-xs font-medium text-zinc-500">Advertised Vacancy Apps</p>
+                <p className="mt-1 text-2xl font-semibold text-zinc-900">
+                  {data.breakdown.advertisedVacancyApplications ?? 0}
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-400">Targeted advertised openings</p>
+              </div>
+              <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
+                <p className="text-xs font-medium text-zinc-500">Proactive Applications</p>
+                <p className="mt-1 text-2xl font-semibold text-indigo-700">
+                  {data.breakdown.proactiveApplications ?? 0}
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-400">No Opening / speculative outreach</p>
+              </div>
+              <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
+                <p className="text-xs font-medium text-zinc-500">Drafts / Approved Ready</p>
+                <p className="mt-1 text-2xl font-semibold text-zinc-900">
+                  {data.breakdown.draftsGenerated ?? 0} / {data.breakdown.approvedEmails ?? 0}
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-400">Awaiting approval / Approved</p>
+              </div>
+              <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
+                <p className="text-xs font-medium text-zinc-500">Pending Contact / Failed</p>
+                <p className="mt-1 text-2xl font-semibold text-amber-700">
+                  {data.breakdown.pendingContactDiscovery ?? 0} / {data.breakdown.failedApplications ?? 0}
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-400">Missing email / Failed sends</p>
+              </div>
+            </section>
+          ) : null}
 
           <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-end justify-between gap-2">

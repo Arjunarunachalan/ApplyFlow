@@ -21,6 +21,8 @@ export const initialJobFilters = {
   sourcePlatform: "",
   importType: "all",
   resumeId: "all",
+  applicationIntent: "all",
+  emailStatus: "all",
   sort: "newest",
   page: 1,
   limit: 25,
@@ -104,6 +106,10 @@ export const useJobStore = create((set, get) => ({
       if (f.sourcePlatform?.trim()) params.sourcePlatform = f.sourcePlatform.trim();
       if (f.importType && f.importType !== "all") params.importType = f.importType;
       if (f.resumeId && f.resumeId !== "all") params.resumeId = f.resumeId;
+      if (f.applicationIntent && f.applicationIntent !== "all") {
+        params.applicationIntent = f.applicationIntent;
+      }
+      if (f.emailStatus && f.emailStatus !== "all") params.emailStatus = f.emailStatus;
 
       const data = await jobApi.list(params);
       const items = Array.isArray(data) ? data : data.items || [];
@@ -214,6 +220,18 @@ export const useJobStore = create((set, get) => ({
       return result;
     } catch (error) {
       set({ bulkDrafting: false, bulkProgress: null, error: errorMessage(error) });
+      return null;
+    }
+  },
+
+  generateAllEligibleDrafts: async (tone = "direct") => {
+    set({ bulkDrafting: true, error: null });
+    try {
+      const result = await applicationApi.generateBatch({ allEligible: true, tone });
+      set({ bulkDrafting: false });
+      return result;
+    } catch (error) {
+      set({ bulkDrafting: false, error: errorMessage(error) });
       return null;
     }
   },

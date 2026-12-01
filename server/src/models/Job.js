@@ -1,4 +1,9 @@
 import mongoose from "mongoose";
+import {
+  APPLICATION_INTENTS,
+  VACANCY_AVAILABILITY,
+  classifyVacancyIntent,
+} from "../services/vacancyIntent.js";
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -177,6 +182,18 @@ const jobSchema = new mongoose.Schema(
       enum: APPLICATION_TYPES,
       default: "unknown",
     },
+    csvJobStatus: { type: String, trim: true, default: "" },
+    vacancyAvailability: {
+      type: String,
+      enum: VACANCY_AVAILABILITY,
+      default: "UNSPECIFIED",
+    },
+    applicationIntent: {
+      type: String,
+      enum: APPLICATION_INTENTS,
+      default: "TARGETED_VACANCY_APPLICATION",
+    },
+    selectedApplicationRole: { type: String, trim: true, default: "" },
     status: { type: String, enum: JOB_STATUSES, default: "new" },
     lifecycleStatus: {
       type: String,
@@ -239,6 +256,16 @@ jobSchema.pre("validate", function syncJobState() {
 
   const emailBonus = isValidEmail(this.hrEmail) ? 20 : 0;
   this.priorityScore = Math.min(120, Math.round((Number(this.matchScore) || 0) + emailBonus));
+
+  if (
+    !this.selectedApplicationRole ||
+    (!this.isNew && (this.isModified("jobRole") || this.isModified("csvJobStatus")))
+  ) {
+    const classified = classifyVacancyIntent({ job: this });
+    this.vacancyAvailability = classified.vacancyAvailability;
+    this.applicationIntent = classified.applicationIntent;
+    this.selectedApplicationRole = classified.selectedApplicationRole;
+  }
 });
 
 export const Job = mongoose.models.Job || mongoose.model("Job", jobSchema);
